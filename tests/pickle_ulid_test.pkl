@@ -1,0 +1,225 @@
+module tests.pickle_ulid_test
+
+import { Ulid, parse, isValid, fromBytes, fromParts, newUlid, minUlid, maxUlid } from pickle_ulid
+import { unixMillis } from std.time
+
+fn zeros(n: int) -> List<byte> {
+    var out = bytes("")
+    var i = 0
+    while (i < n) {
+        out.push(0 as byte)
+        i = i + 1
+    }
+    out
+}
+
+fn byteList(xs: List<int>) -> List<byte> {
+    var out = bytes("")
+    for (v in xs) {
+        out.push(v as byte)
+    }
+    out
+}
+
+fn expectBytes(actual: List<byte>, expected: List<int>) {
+    expect(len(actual)).toBe(len(expected))
+    var i = 0
+    while (i < len(expected)) {
+        expect(actual[i] as int).toBe(expected[i])
+        i = i + 1
+    }
+}
+
+test fn parses_the_spec_example() {
+    if (let some(id) = parse("01ARZ3NDEKTSV4RRFFQ69G5FAV")) {
+        expect(id.toString()).toBe("01ARZ3NDEKTSV4RRFFQ69G5FAV")
+        expect(id.timestampMs()).toBe(1469922850259)
+        expectBytes(id.randomness(), [0xD6, 0x76, 0x4C, 0x61, 0xEF, 0xB9, 0x93, 0x02, 0xBD, 0x5B])
+    } else {
+        expect(false).toBe(true)
+    }
+}
+
+test fn parses_lowercase_and_surrounding_whitespace() {
+    if (let some(id) = parse("  01arz3ndektsv4rrffq69g5fav  ")) {
+        expect(id.toString()).toBe("01ARZ3NDEKTSV4RRFFQ69G5FAV")
+    } else {
+        expect(false).toBe(true)
+    }
+}
+
+test fn min_and_max_are_well_known() {
+    let low = minUlid()
+    expect(low.toString()).toBe("00000000000000000000000000")
+    expect(low.timestampMs()).toBe(0)
+    expect(low.isNil()).toBe(true)
+
+    let high = maxUlid()
+    expect(high.toString()).toBe("7ZZZZZZZZZZZZZZZZZZZZZZZZZ")
+    expect(high.timestampMs()).toBe(281474976710655)
+    expect(high.isNil()).toBe(false)
+
+    expect(isValid(low.toString())).toBe(true)
+    expect(isValid(high.toString())).toBe(true)
+}
+
+test fn rejects_malformed_text() {
+    let bad = [
+        "",
+        "01ARZ3NDEKTSV4RRFFQ69G5FA",
+        "01ARZ3NDEKTSV4RRFFQ69G5FAVX",
+        "01ARZ3NDEKTSV4RRFFQ69G5FAI",
+        "01ARZ3NDEKTSV4RRFFQ69G5FAL",
+        "01ARZ3NDEKTSV4RRFFQ69G5FAO",
+        "01ARZ3NDEKTSV4RRFFQ69G5FAU",
+        "8ZZZZZZZZZZZZZZZZZZZZZZZZZ",
+        "ZZZZZZZZZZZZZZZZZZZZZZZZZZ",
+        "01ARZ3NDEKTSV4RRFFQ69G5FA!",
+        "01ARZ3NDEKTSV4RRFFQ69G5FA ",
+        "01ARZ3NDEKTSV4RRFFQ69G5 AV",
+    ]
+    for (s in bad) {
+        expect(isValid(s)).toBe(false)
+    }
+}
+
+test fn matches_known_byte_vectors() {
+    let sequence = byteList([
+        0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+        0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F,
+    ])
+    let sequenceId = fromBytes(sequence) ?? maxUlid()
+    expect(sequenceId.toString()).toBe("00041061050R3GG28A1C60T3GF")
+    expect(sequenceId.timestampMs()).toBe(4328719365)
+    expectBytes(sequenceId.randomness(), [0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F])
+
+    let allOnes = byteList([
+        0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+        0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    ])
+    let maxId = fromBytes(allOnes) ?? minUlid()
+    expect(maxId.toString()).toBe("7ZZZZZZZZZZZZZZZZZZZZZZZZZ")
+
+    let mixed = byteList([
+        0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF,
+        0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF,
+    ])
+    let mixedId = fromBytes(mixed) ?? minUlid()
+    expect(mixedId.toString()).toBe("014D2PF2DBSQQG28T5CY4TQKFF")
+    expect(mixedId.timestampMs()).toBe(1250999896491)
+}
+
+test fn from_parts_reconstructs_the_spec_example() {
+    let random = byteList([0xD6, 0x76, 0x4C, 0x61, 0xEF, 0xB9, 0x93, 0x02, 0xBD, 0x5B])
+    if (let some(id) = fromParts(1469922850259, random)) {
+        expect(id.toString()).toBe("01ARZ3NDEKTSV4RRFFQ69G5FAV")
+        expect(id.timestampMs()).toBe(1469922850259)
+        expectBytes(id.randomness(), [0xD6, 0x76, 0x4C, 0x61, 0xEF, 0xB9, 0x93, 0x02, 0xBD, 0x5B])
+    } else {
+        expect(false).toBe(true)
+    }
+}
+
+test fn from_parts_rejects_out_of_range_input() {
+    let ten = zeros(10)
+    match (fromParts(-1, ten)) {
+        case none -> expect(true).toBe(true)
+        case some(_) -> expect(false).toBe(true)
+    }
+    match (fromParts(281474976710656, ten)) {
+        case none -> expect(true).toBe(true)
+        case some(_) -> expect(false).toBe(true)
+    }
+    match (fromParts(0, zeros(9))) {
+        case none -> expect(true).toBe(true)
+        case some(_) -> expect(false).toBe(true)
+    }
+    match (fromParts(0, zeros(11))) {
+        case none -> expect(true).toBe(true)
+        case some(_) -> expect(false).toBe(true)
+    }
+    if (let some(id) = fromParts(281474976710655, zeros(10))) {
+        expect(id.toString()).toBe("7ZZZZZZZZZ0000000000000000")
+        expect(id.timestampMs()).toBe(281474976710655)
+    } else {
+        expect(false).toBe(true)
+    }
+
+    var ones = bytes("")
+    var i = 0
+    while (i < 10) {
+        ones.push(255 as byte)
+        i = i + 1
+    }
+    if (let some(id) = fromParts(281474976710655, ones)) {
+        expect(id.toString()).toBe("7ZZZZZZZZZZZZZZZZZZZZZZZZZ")
+    } else {
+        expect(false).toBe(true)
+    }
+}
+
+test fn from_bytes_rejects_wrong_lengths_and_copies() {
+    match (fromBytes(bytes("short"))) {
+        case none -> expect(true).toBe(true)
+        case some(_) -> expect(false).toBe(true)
+    }
+    match (fromBytes(bytes("0123456789abcdefg"))) {
+        case none -> expect(true).toBe(true)
+        case some(_) -> expect(false).toBe(true)
+    }
+
+    let id = fromBytes(minUlid().bytes()) ?? maxUlid()
+    var data = id.bytes()
+    data[0] = 1 as byte
+    expect(id.toString()).toBe("00000000000000000000000000")
+}
+
+test fn copies_randomness_in_from_parts() {
+    var random = zeros(10)
+    let id = fromParts(0, random) ?? maxUlid()
+    random[0] = 9 as byte
+    expect(id.randomness()[0] as int).toBe(0)
+}
+
+test fn compares_in_byte_order() {
+    let a = parse("00000000000000000000000001") ?? maxUlid()
+    let b = parse("00000000000000000000000002") ?? minUlid()
+    let low = fromParts(1, zeros(10)) ?? maxUlid()
+    let high = fromParts(2, zeros(10)) ?? minUlid()
+
+    expect(a.compare(b)).toBe(-1)
+    expect(b.compare(a)).toBe(1)
+    expect(a.compare(a)).toBe(0)
+    expect(a.equals(parse("00000000000000000000000001") ?? maxUlid())).toBe(true)
+    expect(a.equals(b)).toBe(false)
+    expect(low.compare(high)).toBe(-1)
+}
+
+test fn new_ulid_has_the_right_shape_and_timestamp() {
+    let before = unixMillis()
+    let id = newUlid() ?? minUlid()
+    let after = unixMillis()
+    let text = id.toString()
+
+    expect(len(text)).toBe(26)
+    expect(isValid(text)).toBe(true)
+    expect(id.timestampMs() >= before).toBe(true)
+    expect(id.timestampMs() <= after).toBe(true)
+
+    let first = text[0] as int
+    expect(first >= 48).toBe(true)
+    expect(first <= 55).toBe(true)
+}
+
+test fn new_ulids_are_unique() {
+    var seen = Map<string, bool>()
+    var i = 0
+    while (i < 128) {
+        let id = newUlid() ?? minUlid()
+        let text = id.toString()
+        expect(text in seen).toBe(false)
+        seen[text] = true
+        i = i + 1
+    }
+    expect(len(seen)).toBe(128)
+}

@@ -1,0 +1,15 @@
+import { newUlid, parse } from pickle_ulid
+
+fn main() {
+    match (newUlid()) {
+        case some(id) -> {
+            println("ulid " + id.toString())
+            println("ms   " + str(id.timestampMs()))
+        }
+        case none -> println("ulid: OS randomness unavailable")
+    }
+
+    if (let some(id) = parse("01ARZ3NDEKTSV4RRFFQ69G5FAV")) {
+        println("spec " + id.toString() + " (" + str(id.timestampMs()) + ")")
+    }
+}

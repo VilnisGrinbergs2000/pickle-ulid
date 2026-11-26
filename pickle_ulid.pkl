@@ -1,0 +1,264 @@
+module pickle_ulid
+
+// ULIDs (Universally Unique Lexicographically Sortable Identifiers) for
+// PickleScript.
+//
+// A ULID is 128 bits: a 48-bit Unix millisecond timestamp followed by 80
+// random bits, written as 26 characters of Crockford base32. Because the
+// timestamp is the most significant part, plain string order is creation
+// order at millisecond granularity. The 80 random bits are not monotonic:
+// two ULIDs made in the same millisecond sort by their random tails.
+//
+// The canonical alphabet is `0123456789ABCDEFGHJKMNPQRSTVWXYZ`, which omits
+// `I`, `L`, `O`, and `U` so the text cannot be confused with digits. Parsing
+// accepts either case but is otherwise strict: ambiguous letters, the wrong
+// length, or a first character above `7` (which would mean the top two bits
+// of the 130-bit encoding are set) are rejected. Output is always uppercase
+// canonical text.
+//
+// `newUlid` draws the random tail from the operating system CSPRNG
+// (`std.crypto.randomBytes`). Like `pickle-uuid`, this module keeps no
+// process-wide counter, so it has no shared mutable state.
+
+import { randomBytes } from std.crypto
+import { unixMillis } from std.time
+import { StringBuilder } from std.text.stringbuilder
+
+/// The Crockford base32 alphabet, in value order.
+const ULID_CHARS: string = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+
+/// Bytes in a ULID.
+const ULID_BYTES: int = 16
+
+/// Random bytes in a ULID (the other 6 bytes are the timestamp).
+const RANDOM_BYTES: int = 10
+
+/// The largest 48-bit timestamp: `2^48 - 1`.
+const MAX_TIMESTAMP: int = 281474976710655
+
+fn copyBytes(data: List<byte>) -> List<byte> {
+    var out = bytes("")
+    for (b in data) {
+        out.push(b)
+    }
+    out
+}
+
+fn filled(v: int) -> List<byte> {
+    var out = bytes("")
+    var i = 0
+    while (i < ULID_BYTES) {
+        out.push(v as byte)
+        i = i + 1
+    }
+    out
+}
+
+/// The Crockford value of one byte, or `-1` when it is not in the alphabet.
+/// Lowercase ASCII is folded to uppercase first.
+fn charValue(cp: int) -> int {
+    var c = cp
+    if (c >= 97 && c <= 122) {
+        c = c - 32
+    }
+    let chars = bytes(ULID_CHARS)
+    var i = 0
+    while (i < 32) {
+        if ((chars[i] as int) == c) {
+            return i
+        }
+        i = i + 1
+    }
+    -1
+}
+
+/// A 128-bit ULID.
+///
+/// Build values with `parse`, `fromBytes`, `fromParts`, `newUlid`, `minUlid`,
+/// or `maxUlid`. The raw constructor copies its input but trusts that it holds
+/// exactly 16 bytes.
+class Ulid {
+    /// The 16 bytes in network (big-endian) order.
+    var raw: List<byte>
+
+    constructor(raw: List<byte>) {
+        this.raw = copyBytes(raw)
+    }
+
+    /// A fresh copy of the 16 bytes.
+    fn bytes() -> List<byte> {
+        copyBytes(this.raw)
+    }
+
+    /// The 48-bit Unix millisecond timestamp in the first six bytes.
+    fn timestampMs() -> int {
+        var ms = 0
+        var i = 0
+        while (i < 6) {
+            ms = (ms << 8) | (this.raw[i] as int)
+            i = i + 1
+        }
+        ms
+    }
+
+    /// A fresh copy of the 80 random bits (bytes 6 through 15).
+    fn randomness() -> List<byte> {
+        // `List<byte>()` rather than `bytes("")`: inside the class, `bytes`
+        // resolves to this type's own `bytes()` method.
+        var out = List<byte>()
+        var i = 6
+        while (i < ULID_BYTES) {
+            out.push(this.raw[i])
+            i = i + 1
+        }
+        out
+    }
+
+    /// Whether every byte is zero.
+    fn isNil() -> bool {
+        for (b in this.raw) {
+            if ((b as int) != 0) {
+                return false
+            }
+        }
+        true
+    }
+
+    /// Compare two ULIDs in byte order: `-1`, `0`, or `1`.
+    fn compare(other: Ulid) -> int {
+        var i = 0
+        while (i < ULID_BYTES) {
+            let a = this.raw[i] as int
+            let b = other.raw[i] as int
+            if (a < b) {
+                return -1
+            }
+            if (a > b) {
+                return 1
+            }
+            i = i + 1
+        }
+        0
+    }
+
+    /// Byte-for-byte equality.
+    fn equals(other: Ulid) -> bool {
+        this.compare(other) == 0
+    }
+
+    /// The 26-character Crockford base32 text, uppercase.
+    fn toString() -> string {
+        let sb = StringBuilder()
+        var buffer = 0
+        // A ULID is 128 bits, but 26 base32 characters hold 130. Start with
+        // two zero bits so the first character is always in `0`..`7`.
+        var bits = 2
+        for (b in this.raw) {
+            buffer = (buffer << 8) | (b as int)
+            bits = bits + 8
+            while (bits >= 5) {
+                bits = bits - 5
+                sb.appendByte(ULID_CHARS[(buffer >> bits) & 31])
+            }
+        }
+        sb.toString()
+    }
+}
+
+/// Parse a ULID from its 26-character text. Surrounding whitespace is
+/// ignored; either case is accepted. Returns `none` for anything that is not
+/// exactly 26 canonical Crockford characters with a first character in
+/// `0`..`7`.
+fn parse(text: string) -> Ulid? {
+    let s = text.trim()
+    let data = bytes(s)
+    if (len(data) != 26) {
+        return none
+    }
+    let first = charValue(data[0] as int)
+    if (first < 0 || first > 7) {
+        return none
+    }
+    var buffer = first
+    var bits = 3
+    var out = bytes("")
+    var i = 1
+    while (i < 26) {
+        let v = charValue(data[i] as int)
+        if (v < 0) {
+            return none
+        }
+        buffer = (buffer << 5) | v
+        bits = bits + 5
+        while (bits >= 8) {
+            bits = bits - 8
+            out.push(((buffer >> bits) & 0xFF) as byte)
+        }
+        i = i + 1
+    }
+    if (bits != 0 || len(out) != ULID_BYTES) {
+        return none
+    }
+    Ulid(out)
+}
+
+/// Whether `text` parses as a ULID.
+fn isValid(text: string) -> bool {
+    match (parse(text)) {
+        case some(_) -> true
+        case none -> false
+    }
+}
+
+/// Build a ULID from exactly 16 bytes in network order. The bytes are copied;
+/// a list of any other length yields `none`.
+fn fromBytes(data: List<byte>) -> Ulid? {
+    if (len(data) != ULID_BYTES) {
+        return none
+    }
+    Ulid(data)
+}
+
+/// Build a ULID from a 48-bit Unix millisecond timestamp and exactly 10
+/// random bytes. Returns `none` when the timestamp is outside `0` to
+/// `2^48 - 1` or the randomness is the wrong length.
+fn fromParts(timestampMs: int, randomness: List<byte>) -> Ulid? {
+    if (timestampMs < 0 || timestampMs > MAX_TIMESTAMP) {
+        return none
+    }
+    if (len(randomness) != RANDOM_BYTES) {
+        return none
+    }
+    var data = bytes("")
+    data.push(((timestampMs >> 40) & 0xFF) as byte)
+    data.push(((timestampMs >> 32) & 0xFF) as byte)
+    data.push(((timestampMs >> 24) & 0xFF) as byte)
+    data.push(((timestampMs >> 16) & 0xFF) as byte)
+    data.push(((timestampMs >> 8) & 0xFF) as byte)
+    data.push((timestampMs & 0xFF) as byte)
+    for (b in randomness) {
+        data.push(b)
+    }
+    Ulid(data)
+}
+
+/// Generate a ULID with the current Unix millisecond timestamp and 10 bytes
+/// from the operating system CSPRNG. Returns `none` when the CSPRNG is
+/// unavailable.
+fn newUlid() -> Ulid? {
+    let ms = unixMillis()
+    match (randomBytes(RANDOM_BYTES)) {
+        case some(r) -> fromParts(ms, r)
+        case none -> none
+    }
+}
+
+/// The all-zero ULID (`00000000000000000000000000`).
+fn minUlid() -> Ulid {
+    Ulid(filled(0))
+}
+
+/// The all-ones ULID (`7ZZZZZZZZZZZZZZZZZZZZZZZZZ`).
+fn maxUlid() -> Ulid {
+    Ulid(filled(255))
+}

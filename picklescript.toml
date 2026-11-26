@@ -1,0 +1,19 @@
+[package]
+name = "vilnisgrinbergs2000/pickle-ulid"
+version = "1.0.0"
+description = "ULIDs for PickleScript: 26-character, lexicographically sortable identifiers."
+authors = ["Vilnis Grinbergs"]
+license = "MIT"
+homepage = "https://github.com/VilnisGrinbergs2000/pickle-ulid"
+repository = "https://github.com/VilnisGrinbergs2000/pickle-ulid"
+keywords = ["ulid", "identifier", "sortable", "base32", "timestamp"]
+
+[paths]
+packages = ".pickle/packages"
+cache = ".pickle/cache"
+registry = ".pickle/registry"
+
+[registry]
+default = "https://picklescript.dpdns.org/api"
+
+[dependencies]
