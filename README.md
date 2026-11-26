@@ -118,16 +118,11 @@ Run the example from the repository root:
 pklc run examples/demo.pkl
 ```
 
-Run the tests with the toolchain test runner:
-
-```sh
-pklc test tests/pickle_ulid_test.pkl
-```
-
-The suite covers the specification example, known byte vectors, lowercase and
-whitespace handling, malformed input, timestamp and randomness extraction,
-input copying, byte-order comparison, CSPRNG output shape, and uniqueness
-across repeated generation.
+The suite is a standard `test fn` module (`tests/pickle_ulid_test.pkl`) and
+runs under the compiler's test driver in a toolchain checkout. It covers the
+specification example, known byte vectors, lowercase and whitespace handling,
+malformed input, timestamp and randomness extraction, input copying, byte-order
+comparison, CSPRNG output shape, and uniqueness across repeated generation.
 
 ## License
 
