@@ -1,6 +1,6 @@
 # pickle-ulid
 
-ULIDs for [PickleScript](https://picklescript.dpdns.org): 128-bit,
+ULIDs for [PickleScript](https://picklescript.xyz): 128-bit,
 lexicographically sortable identifiers written as 26 characters of Crockford
 base32. No dependencies beyond the standard library.
 
